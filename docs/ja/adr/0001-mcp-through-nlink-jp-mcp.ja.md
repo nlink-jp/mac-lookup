@@ -17,6 +17,8 @@
 
 ## Decision
 
+> 決定 1（`mcp.Serve` の形を残す）・2（`Workers`・`QueueDepth`・ログ）と 3（`decodeArgs`・isError の平文）は、ADR-0002 で置き換えた。サーバは `mcp.New` と mcptool の `serve.Run` で動き、引数は mcptool が読み、失敗はコードつきの JSON になる。
+
 共通の方針（nlink-jp/mcp の `docs/ja/server-migration.ja.md`、v0.3.0）に、asn-lookup と同じく従う。
 
 1. **外から見える形は変えない（方針 §2）。** `mcp.Serve` の引数を残す。中身は

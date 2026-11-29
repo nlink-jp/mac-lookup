@@ -27,7 +27,8 @@ make brew       # generate the tap formula from the packaged zip
 
 Go 1.27.4+. **No third-party dependencies** — the standard library, plus nlink-jp
 modules written on the same rule (`github.com/nlink-jp/mcp` for the MCP
-protocol, organization ADR-030; ADR-0001).
+protocol, organization ADR-030, ADR-0001; `github.com/nlink-jp/mcptool` for the
+tool conventions, organization ADR-031, ADR-0002).
 
 ## Layout
 
@@ -42,7 +43,8 @@ internal/ieee/          Fetcher interface + HTTPFetcher.
 internal/config/        Sectioned-TOML subset parser + env/flag resolution (no secrets).
 internal/engine/        Ties config+fetcher+store: LoadDB, Update, Lookup, SearchVendor, EnsureFresh, IsStale.
 internal/app/           CLI: dispatch, lookup/search/update/status/mcp, output; grep-style + batch/JSON.
-internal/mcp/           MCP tools on nlink-jp/mcp's server.ToolServer (both eras; ADR-0001)
+internal/mcp/           MCP tools on nlink-jp/mcptool (protocol: nlink-jp/mcp, both eras; ADR-0001, ADR-0002)
+  codes.go              The tool error codes (the manual's recovery table lists each).
   tools.go              Tool-name constants.
 scripts/                codesign-darwin.sh, notarize-darwin.sh, gen-brew.sh, formula.rb.tmpl, release-brew.mk.
 docs/{en,ja}/           RFP and architecture notes.
@@ -82,14 +84,17 @@ All optional; every one overrides the config file. There are **no credentials**.
 
 ## Gotchas
 
-- **The MCP protocol is nlink-jp/mcp's** (ADR-0001, organization ADR-030 §6).
-  `internal/mcp` never handles `initialize` or `server/discover` itself: `Serve`
-  registers `toolsList()` on a `server.ToolServer` and each handler calls
-  `toolsCall`. Tests replay their requests through the module's `client`
-  (`clienttest_test.go`) and run its three probe clients; do not write the
-  handshake by hand in a test. Before initialize, `tools/*` is -32602 — the
-  module's rule, not a defect. Argument names are matched exactly
-  (`decodeArgs`, `argNames`).
+- **The MCP protocol is nlink-jp/mcp's, the tool conventions nlink-jp/mcptool's**
+  (ADR-0001, ADR-0002; organization ADR-030, ADR-031). `internal/mcp` never
+  handles `initialize` or decodes arguments itself: `New` registers
+  `toolsList()` with `mcptool.Add` / `AddNoArgs` (the argument structs' names
+  must be the schema's — registration checks it), and `cmdMCP` runs it with
+  `serve.Run`. Handlers return values, or `*mcptool.Error` with a code from
+  `codes.go`; a new failure gets a code and a row in usage.md's recovery table.
+  Tests run on `mcptool/tooltest` (`clienttest_test.go`: `open`, `call`,
+  `toolErr`, the probe matrix, the schema contract); compare codes whole —
+  `invalid_arguments` contains `invalid_argument`. Before initialize,
+  `tools/*` is -32602 — the module's rule, not a defect.
 
 - **A locally administered address has no vendor, and that is an answer.**
   U/L bit set means a randomized MAC, a virtual NIC, or a container interface.
@@ -134,21 +139,14 @@ All optional; every one overrides the config file. There are **no credentials**.
   (`limit`/`offset`/`has_more`, `total` = the true count). It used to write the
   rows under a caller-supplied `workspace_root`, which made the server depend on
   the client owning a filesystem it could name. Do not reintroduce that.
-- **Tool schemas are closed and the decoder enforces it.** Every `inputSchema`
+- **Tool schemas are closed and mcptool enforces it.** Every `inputSchema`
   is built by `obj()` in `internal/mcp/tools.go`, which sets
-  `additionalProperties: false` (org ADR-021 §10), and
-  `TestEveryToolSchemaIsValidAndClosed` fails if a tool escapes it — so build a
-  new schema with `obj()`, not a map literal. The flag is only the *declared*
-  half; the enforcing half is `decodeArgs()` beside it
-  (`json.Decoder.DisallowUnknownFields`), which every tool handler decodes
-  through, including the argument-less ones. **A call carrying an argument this
-  server does not declare now fails, naming the field, instead of being
-  silently ignored** — deliberate, per ADR-021 §4, because the schema says what
-  is allowed and the decoder is what actually refuses. `decodeArgs` also stops
-  discarding the decode error, so a wrong-typed argument no longer runs the tool
-  on zero values. Omitted or `null` arguments still mean the empty object. Do
-  not add a `_ = json.Unmarshal` back, and do not add a compatibility shim: the
-  ADR's one-release grace covers only the retired `workspace_root` spellings.
+  `additionalProperties: false` (org ADR-021 §10); `mcptool.Add` refuses to
+  register an open schema or one whose names are not the argument struct's.
+  mcptool decodes every call before the handler runs: an undeclared name
+  (in any other case too) or a wrong type is `invalid_arguments` naming it,
+  and nothing runs. Omitted or `null` arguments still mean the empty object.
+  Do not read raw arguments in a handler.
 
 ## Data sources
 
