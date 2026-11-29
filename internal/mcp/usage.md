@@ -120,9 +120,11 @@ and `age_hours`. No arguments.
 
 ## Arguments are strict
 
-Every tool refuses an argument it does not declare, naming it:
-`arguments: json: unknown field "offest"`. A wrong-typed argument is refused the
-same way. Nothing runs before the arguments decode, so a rejected call reads no
+Every tool refuses an argument it does not declare, naming it, and an argument
+of the wrong type. Errors are JSON — `{"code": …, "message": …, "details": …}`
+— with the argument in `details.argument`: `{"code":"invalid_arguments",
+"message":"unknown argument \"offest\"","details":{"argument":"offest"}}`.
+Nothing runs before the arguments decode, so a rejected call reads no
 registry and downloads nothing — fix the name or the type and call again. This
 is the enforcing half of the closed schemas (org ADR-021 §4); a misspelt
 `offset` used to make every page of a broad `search_vendor` come back as the
@@ -130,17 +132,18 @@ first one.
 
 ## Error recovery
 
-| Message | Cause | Do this |
+| Error `code` (or message) | Cause | Do this |
 |---|---|---|
-| `arguments: json: unknown field "…"` | An argument name this tool does not declare — usually a typo | Fix the spelling and call again; the named field is the offending one |
-| `arguments: json: cannot unmarshal …` | An argument of the wrong JSON type (`mac`/`query` are strings, `macs` an array, `limit`/`offset` integers) | Check the argument's type in the tool list above and call again |
-| `no local IEEE registry cache` | Nothing downloaded yet | Call `update_db` once |
-| `invalid address: expected 12 hex digits ...` | Input is not a MAC or a valid prefix | Check for a truncated paste; prefixes must be 24, 28, or 36 bits |
-| `provide 'mac' ... or 'macs' ...` | No address argument | Pass `mac` or `macs` |
-| `provide 'query' ...` | Empty `search_vendor` query | Pass a registrant substring |
+| `invalid_arguments` | An argument this tool does not declare (usually a typo), one of the wrong JSON type (`mac`/`query` are strings, `macs` an array, `limit`/`offset` integers), or an empty `search_vendor` `query`; `details.argument` names it | Fix that argument and call again |
+| `missing_argument`, `details.one_of` | Neither `mac` nor `macs` was given | Pass `mac` or `macs` |
+| `missing_argument`, `details.argument` | `search_vendor` without `query` | Pass a registrant substring |
+| `no_database` | Nothing downloaded yet | Call `update_db` once |
+| `database_error` | The cache exists but cannot be read | Call `update_db` to rebuild it |
+| `update_failed`, `... HTTP 418 ...` | Something rewrote the User-Agent to look like a browser | The IEEE origin rejects browser-like agents; the tool's own agent is correct — check for an intercepting proxy |
+| `update_failed`, `MA-L is required` | The base registry could not be fetched and nothing was cached | Check connectivity, then retry `update_db` |
+| `update_failed` (other) | `update_db` could not download or rebuild; the message says why | Retry later; the previous cache is left as it was |
+| `invalid address: expected 12 hex digits ...` (in a result's `error`) | Input is not a MAC or a valid prefix | Check for a truncated paste; prefixes must be 24, 28, or 36 bits |
 | `search_vendor` response too large to hold | `limit` was too large for your context (or `0`) | Re-request with a smaller `limit` and page with `offset` |
-| `update failed: ... HTTP 418 ...` | Something rewrote the User-Agent to look like a browser | The IEEE origin rejects browser-like agents; the tool's own agent is correct — check for an intercepting proxy |
-| `update failed: MA-L is required` | The base registry could not be fetched and nothing was cached | Check connectivity, then retry `update_db` |
 
 ## Data
 

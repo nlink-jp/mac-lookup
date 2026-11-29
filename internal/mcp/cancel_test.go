@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -46,9 +45,7 @@ func TestACancelledUpdateLeavesTheStoreAsItWas(t *testing.T) {
 	}
 	wf := waitingFetcher{cancelled: make(chan bool, 4)}
 	e.Fetcher = wf
-	cl := openWith(t, func(ctx context.Context, in io.Reader, w io.Writer) error {
-		return Serve(ctx, e, "test", in, w)
-	}, client.Options{CancelNotice: true})
+	cl := openWith(t, e, client.Options{CancelNotice: true})
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
 	if _, err := cl.CallTool(ctx, "update_db", nil, nil); err == nil {

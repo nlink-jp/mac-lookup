@@ -1,14 +1,14 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"strings"
+
+	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/mac-lookup/internal/engine"
 	"github.com/nlink-jp/mac-lookup/internal/macaddr"
@@ -57,108 +57,8 @@ func obj(props map[string]any, required ...string) map[string]any {
 	return s
 }
 
-// decodeArgs decodes a tool's arguments strictly: an argument the tool does not
-// declare is refused by name, and a malformed argument object is refused rather
-// than read as an empty one. Every tool decodes through here.
-//
-// obj() above is only the declared half of org ADR-021 §4 — what a
-// schema-checking client refuses before the call. This is the half that
-// actually refuses, and it is needed because not every client checks the
-// schema. The `_ = json.Unmarshal` this replaces discarded the decode error as
-// well as the unknown field, so both defects were silent in the same way: a
-// misspelt `offset` returned the first page of a broad vendor search as if it
-// were the page asked for, and `{"mac": 1}` ran as if no address had been
-// given.
-func decodeArgs(raw json.RawMessage, into any) error {
-	raw = bytes.TrimSpace(raw)
-	// Omitted or null arguments mean the empty object, not an error: a tool
-	// whose arguments are all optional is legitimately called with none.
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = []byte("{}")
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(into); err != nil {
-		return errors.New("arguments: " + err.Error())
-	}
-	// encoding/json matches names case-insensitively, so "IP" would reach ip.
-	// The schema names every argument exactly; refuse any other spelling by
-	// name, as an undeclared argument is.
-	var names map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &names); err != nil {
-		return errors.New("arguments: " + err.Error())
-	}
-	declared := argNames(into)
-	for n := range names {
-		if !declared(n) {
-			return fmt.Errorf("arguments: json: unknown field %q", n)
-		}
-	}
-	return nil
-}
-
-// argNames reports whether a name is an argument the decode target declares,
-// spelt as declared. A field with an explicit json name accepts that name
-// exactly; a field without one is matched as encoding/json matches it (any
-// case), since no spelling is declared for it; an embedded struct's fields
-// count as the target's own; "-" fields are not arguments. A target that is
-// not a struct (a map, say) declares no names, so every name passes here and
-// is left to the decoder.
-func argNames(into any) func(string) bool {
-	t := reflect.TypeOf(into)
-	for t != nil && t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t == nil || t.Kind() != reflect.Struct {
-		return func(string) bool { return true }
-	}
-	exact := map[string]bool{}
-	var loose []string
-	var walk func(reflect.Type)
-	walk = func(t reflect.Type) {
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			tag := f.Tag.Get("json")
-			if tag == "-" {
-				continue
-			}
-			name, _, _ := strings.Cut(tag, ",")
-			if f.Anonymous && name == "" {
-				ft := f.Type
-				for ft.Kind() == reflect.Pointer {
-					ft = ft.Elem()
-				}
-				if ft.Kind() == reflect.Struct {
-					walk(ft)
-					continue
-				}
-			}
-			if !f.IsExported() {
-				continue
-			}
-			if name == "" {
-				loose = append(loose, f.Name)
-			} else {
-				exact[name] = true
-			}
-		}
-	}
-	walk(t)
-	return func(n string) bool {
-		if exact[n] {
-			return true
-		}
-		for _, l := range loose {
-			if strings.EqualFold(l, n) {
-				return true
-			}
-		}
-		return false
-	}
-}
-
 // toolsList returns the advertised tool set with JSON Schema for each input.
-func (s *server) toolsList() []map[string]any {
+func toolsList() []map[string]any {
 	strArray := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 	return []map[string]any{
 		{
@@ -199,33 +99,36 @@ func (s *server) toolsList() []map[string]any {
 	}
 }
 
-// toolsCall dispatches one call by tool name and builds its result.
-func (s *server) toolsCall(ctx context.Context, name string, args json.RawMessage) toolResult {
-	switch name {
-	case ToolGetUsage:
-		// No arguments — which still means "none", not "any".
-		if err := decodeArgs(args, &struct{}{}); err != nil {
-			return textResult(true, err.Error())
-		}
-		return textResult(false, usageMarkdown)
-	case ToolLookupMAC:
-		return s.toolLookupMAC(args)
-	case ToolSearchVendor:
-		return s.toolSearchVendor(args)
-	case ToolUpdateDB:
-		if err := decodeArgs(args, &struct{}{}); err != nil {
-			return textResult(true, err.Error())
-		}
-		return s.toolUpdateDB(ctx)
-	case ToolDBStatus:
-		if err := decodeArgs(args, &struct{}{}); err != nil {
-			return textResult(true, err.Error())
-		}
-		return s.toolDBStatus()
-	default:
-		// Not reached: the protocol layer refuses a tool it did not register.
-		return textResult(true, "unknown tool: "+name)
+// register adds every tool of toolsList to ms, in order, each with its
+// arguments decoded by mcptool before the handler runs (ADR-0002).
+func (s *server) register(ms *mcptool.Server) error {
+	handlers := map[string]func(t mcptool.Tool) error{
+		ToolGetUsage: func(t mcptool.Tool) error {
+			return mcptool.AddNoArgs(ms, t, func(context.Context) (any, error) { return mcptool.Text(usageMarkdown), nil })
+		},
+		ToolLookupMAC:    func(t mcptool.Tool) error { return mcptool.Add(ms, t, s.toolLookupMAC) },
+		ToolSearchVendor: func(t mcptool.Tool) error { return mcptool.Add(ms, t, s.toolSearchVendor) },
+		ToolUpdateDB:     func(t mcptool.Tool) error { return mcptool.AddNoArgs(ms, t, s.toolUpdateDB) },
+		ToolDBStatus: func(t mcptool.Tool) error {
+			return mcptool.AddNoArgs(ms, t, func(context.Context) (any, error) { return s.toolDBStatus() })
+		},
 	}
+	for _, def := range toolsList() {
+		name, _ := def["name"].(string)
+		desc, _ := def["description"].(string)
+		schema, err := json.Marshal(def["inputSchema"])
+		if err != nil {
+			return fmt.Errorf("tool %s: %w", name, err)
+		}
+		add, ok := handlers[name]
+		if !ok {
+			return fmt.Errorf("tool %s has no handler", name)
+		}
+		if err := add(mcptool.Tool{Name: name, Description: desc, InputSchema: schema}); err != nil {
+			return fmt.Errorf("tool %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // matchEntry is the assignment behind a lookup_mac result.
@@ -282,24 +185,23 @@ func note(r engine.Result) string {
 	return ""
 }
 
-func (s *server) toolLookupMAC(args json.RawMessage) toolResult {
-	var a struct {
-		MAC  string   `json:"mac"`
-		MACs []string `json:"macs"`
-	}
-	if err := decodeArgs(args, &a); err != nil {
-		return textResult(true, err.Error())
-	}
+// lookupMACArgs are lookup_mac's arguments; their names are its schema's.
+type lookupMACArgs struct {
+	MAC  string   `json:"mac"`
+	MACs []string `json:"macs"`
+}
+
+func (s *server) toolLookupMAC(_ context.Context, a lookupMACArgs) (any, error) {
 	inputs := a.MACs
 	if a.MAC != "" {
 		inputs = append([]string{a.MAC}, inputs...)
 	}
 	if len(inputs) == 0 {
-		return textResult(true, "provide 'mac' (string) or 'macs' (array of strings)")
+		return nil, mcptool.NewError(mcptool.CodeMissingArgument, "provide 'mac' (string) or 'macs' (array of strings)").With("one_of", []string{"mac", "macs"})
 	}
 	db, err := s.database()
 	if err != nil {
-		return dbErrorResult(err)
+		return nil, dbError(err)
 	}
 
 	entries := make([]lookupEntry, 0, len(inputs))
@@ -335,7 +237,7 @@ func (s *server) toolLookupMAC(args json.RawMessage) toolResult {
 		}
 		entries = append(entries, le)
 	}
-	return jsonResult(entries)
+	return entries, nil
 }
 
 // defaultVendorPageSize bounds one page of matches. A broad substring ("tech")
@@ -343,22 +245,22 @@ func (s *server) toolLookupMAC(args json.RawMessage) toolResult {
 // them in a model's context on the first, most naive call.
 const defaultVendorPageSize = 50
 
-func (s *server) toolSearchVendor(args json.RawMessage) toolResult {
-	var a struct {
-		Query  string `json:"query"`
-		Limit  *int   `json:"limit"`
-		Offset *int   `json:"offset"`
-	}
-	if err := decodeArgs(args, &a); err != nil {
-		return textResult(true, err.Error())
-	}
+// searchVendorArgs are search_vendor's arguments; their names are its
+// schema's. query is required: mcptool refuses a call without it.
+type searchVendorArgs struct {
+	Query  string `json:"query"`
+	Limit  *int   `json:"limit"`
+	Offset *int   `json:"offset"`
+}
+
+func (s *server) toolSearchVendor(_ context.Context, a searchVendorArgs) (any, error) {
 	query := strings.TrimSpace(a.Query)
 	if query == "" {
-		return textResult(true, "provide 'query' (a substring of the registrant name)")
+		return nil, mcptool.NewError(mcptool.CodeInvalidArguments, "provide 'query' (a substring of the registrant name)").With("argument", "query")
 	}
 	db, err := s.database()
 	if err != nil {
-		return dbErrorResult(err)
+		return nil, dbError(err)
 	}
 
 	limit := defaultVendorPageSize
@@ -394,20 +296,20 @@ func (s *server) toolSearchVendor(args json.RawMessage) toolResult {
 		end = offset
 	}
 
-	return jsonResult(map[string]any{
+	return map[string]any{
 		"query":    query,
 		"total":    total,
 		"offset":   offset,
 		"limit":    limit,
 		"has_more": end < len(all),
 		"matches":  matches,
-	})
+	}, nil
 }
 
-func (s *server) toolUpdateDB(ctx context.Context) toolResult {
+func (s *server) toolUpdateDB(ctx context.Context) (any, error) {
 	res, err := s.e.Update(ctx)
 	if err != nil {
-		return textResult(true, "update failed: "+err.Error())
+		return nil, mcptool.NewError(CodeUpdateFailed, "update failed: "+err.Error())
 	}
 	counts := map[string]int{}
 	for reg, n := range res.Counts {
@@ -432,20 +334,20 @@ func (s *server) toolUpdateDB(ctx context.Context) toolResult {
 	if len(res.Warnings) > 0 {
 		out["warnings"] = res.Warnings
 	}
-	return jsonResult(out)
+	return out, nil
 }
 
-func (s *server) toolDBStatus() toolResult {
+func (s *server) toolDBStatus() (any, error) {
 	db, err := s.database()
 	if err != nil {
-		return dbErrorResult(err)
+		return nil, dbError(err)
 	}
 	counts := map[string]int{}
 	for reg, n := range db.CountsByRegistry() {
 		counts[string(reg)] = n
 	}
 	stale, age := s.e.IsStale(db.Generated())
-	return jsonResult(map[string]any{
+	return map[string]any{
 		"generated":   db.Generated(),
 		"assignments": db.Len(),
 		"registries":  counts,
@@ -453,24 +355,14 @@ func (s *server) toolDBStatus() toolResult {
 		"age_hours":   int(age.Hours()),
 		"sources":     db.Sources,
 		"path":        s.e.Cfg.StorePath,
-	})
+	}, nil
 }
 
-// jsonResult marshals v into a non-error text result.
-func jsonResult(v any) toolResult {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return textResult(true, "encode result: "+err.Error())
-	}
-	return textResult(false, string(b))
-}
-
-// dbErrorResult renders a store load error, adding an update hint when no
+// dbError gives a store load error its code, adding an update hint when no
 // registry has been downloaded yet.
-func dbErrorResult(err error) toolResult {
-	msg := err.Error()
+func dbError(err error) error {
 	if errors.Is(err, engine.ErrNoDB) {
-		msg += "\nCall the update_db tool to download the IEEE registries."
+		return mcptool.NewError(CodeNoDatabase, err.Error()+"\nCall the update_db tool to download the IEEE registries.")
 	}
-	return textResult(true, msg)
+	return mcptool.NewError(CodeDatabaseError, err.Error())
 }

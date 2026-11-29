@@ -113,11 +113,17 @@ IEEE 側の再生成が 1 日 1 回程度のため、それ以上の頻度で叩
 ——ツールリファレンスとエラー復旧表が返る。
 
 **引数は厳格に検査される.** ツールが宣言していない引数を含む呼び出しは、その名前
-を挙げて失敗する（`arguments: json: unknown field "offest"`）。従来は無視して実行
+を挙げて失敗する（`{"code":"invalid_arguments","message":"unknown argument \"offest\"","details":{"argument":"offest"}}`）。従来は無視して実行
 していたため、`offset` の綴り間違いは `search_vendor` のどのページ要求も先頭
 ページとして返していた。型が違う引数も同様に拒否される。引数のデコードより前には
 何も実行しない。引数をまったく渡さない呼び出しは従来どおり「引数なし」として
 扱われる。
+
+**エラーは構造化されている.** ツールの失敗は `{"code": …, "message": …, "details": …}`
+の JSON で、分岐に使えるコード（`invalid_arguments`・`missing_argument`・`no_database`・
+`database_error`・`update_failed`）を持つ。一覧は `get_usage` の説明書にある。MCP の層は、
+同じ規則で書かれた組織の共通モジュール [nlink-jp/mcp](https://github.com/nlink-jp/mcp)（プロトコル）と
+[nlink-jp/mcptool](https://github.com/nlink-jp/mcptool)（引数の読み取り・構造化されたエラー・起動）である。
 
 `search_vendor` はマッチをインラインで、1 ページずつ返す。大手ベンダーは数百の
 プレフィクスを保有するため、`limit`（既定 50）が 1 ページの量を決め、`offset` で

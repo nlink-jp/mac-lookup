@@ -1,2 +1,4 @@
-github.com/nlink-jp/mcp v0.3.0 h1:BliCB8vjeLLhlkk3KlxpnUYAvqsrbcKM8Khekfz7MmI=
-github.com/nlink-jp/mcp v0.3.0/go.mod h1:zZMrI0OhABn3R2K2ISiSuo1hf2nkyJSdqrVYB/mk0M8=
+github.com/nlink-jp/mcp v0.4.0 h1:b+93iY1DHt5k7+N6Hh7yu9rGJx8c5kbxT5aJHcOMy8c=
+github.com/nlink-jp/mcp v0.4.0/go.mod h1:zZMrI0OhABn3R2K2ISiSuo1hf2nkyJSdqrVYB/mk0M8=
+github.com/nlink-jp/mcptool v0.1.5 h1:UUa2c3ZxatzGXwt9vFKGgyOjjtq6sU63iBUxmPvtxM0=
+github.com/nlink-jp/mcptool v0.1.5/go.mod h1:/aTYS6gt1etqX63wKWBh/9g0Qomiexx9E+Pj+7xYO2A=

@@ -116,11 +116,20 @@ it exits at end of input.
 first — it returns the full tool reference and error-recovery table.
 
 **Arguments are checked strictly.** A call carrying an argument a tool does not
-declare fails, naming it — `arguments: json: unknown field "offest"` — rather
-than running without it. A misspelt `offset` used to make every page of a broad
+declare fails, naming it — `{"code":"invalid_arguments","message":"unknown
+argument \"offest\"","details":{"argument":"offest"}}` — rather than running
+without it. A misspelt `offset` used to make every page of a broad
 `search_vendor` come back as the first one. Wrong-typed arguments are refused
 the same way, and nothing runs before the arguments decode. Omitting arguments
 entirely still means "none".
+
+**Errors are structured.** A tool failure is JSON —
+`{"code": …, "message": …, "details": …}` — with a code to branch on
+(`invalid_arguments`, `missing_argument`, `no_database`, `database_error`,
+`update_failed`); the `get_usage` manual lists them. The MCP layer is the
+organization's modules [nlink-jp/mcp](https://github.com/nlink-jp/mcp) (the
+protocol) and [nlink-jp/mcptool](https://github.com/nlink-jp/mcptool)
+(argument decoding, structured errors, serving), written on the same rule.
 
 `search_vendor` returns its matches inline, a page at a time: a popular vendor
 holds hundreds of prefixes, so `limit` (default 50) bounds the page and `offset`

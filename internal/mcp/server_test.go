@@ -3,17 +3,20 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/mac-lookup/internal/config"
 	"github.com/nlink-jp/mac-lookup/internal/engine"
+	"github.com/nlink-jp/mac-lookup/internal/ieee"
 	"github.com/nlink-jp/mac-lookup/internal/ouidb"
-	"github.com/nlink-jp/mcp/client"
 )
 
 // --- harness ----------------------------------------------------------------
@@ -50,64 +53,18 @@ func newServer(t *testing.T, seeded bool) (*engine.Engine, string) {
 	return engine.New(cfg, nil), dir
 }
 
-// rpc drives the server the way a real MCP client would: newline-delimited
-// JSON-RPC on stdin, one response object per request on stdout.
-func rpc(t *testing.T, e *engine.Engine, requests ...string) []map[string]any {
-	t.Helper()
-	out := serveOverClient(t, func(ctx context.Context, in io.Reader, w io.Writer) error {
-		return Serve(ctx, e, "test", in, w)
-	}, strings.Join(requests, "\n")+"\n")
-	var got []map[string]any
-	dec := json.NewDecoder(out)
-	for dec.More() {
-		var m map[string]any
-		if err := dec.Decode(&m); err != nil {
-			t.Fatalf("decode response: %v", err)
-		}
-		got = append(got, m)
-	}
-	return got
-}
-
-// callText returns the text payload of a tools/call result, and whether the
-// server flagged it as an error.
-func callText(t *testing.T, resp map[string]any) (string, bool) {
-	t.Helper()
-	result, ok := resp["result"].(map[string]any)
-	if !ok {
-		t.Fatalf("response has no result: %v", resp)
-	}
-	content, ok := result["content"].([]any)
-	if !ok || len(content) == 0 {
-		t.Fatalf("result has no content: %v", result)
-	}
-	first, _ := content[0].(map[string]any)
-	text, _ := first["text"].(string)
-	isErr, _ := result["isError"].(bool)
-	return text, isErr
-}
-
-func call(name string, args string) string {
-	if args == "" {
-		args = "{}"
-	}
-	return `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + name + `","arguments":` + args + `}}`
-}
-
 // --- protocol ---------------------------------------------------------------
 
 func TestInitializeAdvertisesUsage(t *testing.T) {
 	e, _ := newServer(t, false)
-	got := rpc(t, e, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`)
-	if len(got) != 1 {
-		t.Fatalf("got %d responses, want 1", len(got))
+	cl := open(t, e)
+	if name := cl.Server().Name; name != "mac-lookup" {
+		t.Errorf("serverInfo.name = %v", name)
 	}
-	result := got[0]["result"].(map[string]any)
-	info := result["serverInfo"].(map[string]any)
-	if info["name"] != "mac-lookup" {
-		t.Errorf("serverInfo.name = %v", info["name"])
+	instructions := cl.Instructions()
+	if instructions != Instructions {
+		t.Errorf("instructions = %q, want the package's Instructions", instructions)
 	}
-	instructions, _ := result["instructions"].(string)
 	// The instructions are the only thing a client is guaranteed to read, so
 	// the one dangerous misreading must be pre-empted there.
 	for _, want := range []string{"get_usage", "vendor_lookup_applicable", "db_status"} {
@@ -115,43 +72,105 @@ func TestInitializeAdvertisesUsage(t *testing.T) {
 			t.Errorf("instructions omit %q", want)
 		}
 	}
+	if text, isErr := call(t, cl, ToolGetUsage, ""); isErr || text != usageMarkdown {
+		t.Errorf("get_usage did not answer the manual (isErr=%v)", isErr)
+	}
 }
 
 func TestToolsListCoversEveryTool(t *testing.T) {
 	e, _ := newServer(t, false)
-	got := rpc(t, e, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
-	tools := got[0]["result"].(map[string]any)["tools"].([]any)
-	names := map[string]bool{}
-	for _, tl := range tools {
-		names[tl.(map[string]any)["name"].(string)] = true
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	list, err := open(t, e).ListTools(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, want := range []string{ToolGetUsage, ToolLookupMAC, ToolSearchVendor, ToolUpdateDB, ToolDBStatus} {
-		if !names[want] {
-			t.Errorf("tools/list omits %q", want)
-		}
+	var names []string
+	for _, tl := range list.Tools {
+		names = append(names, tl.Name)
 	}
-	if len(names) != 5 {
-		t.Errorf("tools/list advertises %d tools, want 5", len(names))
+	// The listing keeps toolsList's order (get_usage first).
+	if got := strings.Join(names, ","); got != strings.Join([]string{ToolGetUsage, ToolLookupMAC, ToolSearchVendor, ToolUpdateDB, ToolDBStatus}, ",") {
+		t.Errorf("tools = %s", got)
 	}
 }
 
 // --- tools ------------------------------------------------------------------
 
+// With no registry, the tools that read it are no_database, with today's
+// message: a bare "no cache" is a dead end for an agent, so the recovery is
+// named (ADR-0002).
 func TestLookupMACWithoutCacheHints(t *testing.T) {
 	e, _ := newServer(t, false)
-	text, isErr := callText(t, rpc(t, e, call(ToolLookupMAC, `{"mac":"28:6F:B9:12:34:56"}`))[0])
-	if !isErr {
-		t.Error("isError = false with no registry cached")
+	cl := open(t, e)
+	for _, tc := range [][2]string{{ToolLookupMAC, `{"mac":"28:6F:B9:12:34:56"}`}, {ToolSearchVendor, `{"query":"nokia"}`}, {ToolDBStatus, ``}} {
+		te := toolErr(t, cl, tc[0], tc[1])
+		if te.Code != CodeNoDatabase || !strings.Contains(te.Message, "Call the update_db tool") {
+			t.Errorf("%s: %+v, want no_database pointing at %s", tc[0], te, ToolUpdateDB)
+		}
 	}
-	// A bare "no cache" is a dead end for an agent; the recovery must be named.
-	if !strings.Contains(text, ToolUpdateDB) {
-		t.Errorf("error text does not point at %s: %q", ToolUpdateDB, text)
+}
+
+// A store that exists but cannot be read is database_error (ADR-0002).
+func TestAnUnreadableStoreIsDatabaseError(t *testing.T) {
+	e, _ := newServer(t, false)
+	if err := os.WriteFile(e.Cfg.StorePath, []byte("not json"), 0o644); err != nil {
+		t.Fatal(err)
 	}
+	cl := open(t, e)
+	for _, tc := range [][2]string{{ToolLookupMAC, `{"mac":"28:6F:B9:12:34:56"}`}, {ToolDBStatus, ``}} {
+		if te := toolErr(t, cl, tc[0], tc[1]); te.Code != CodeDatabaseError {
+			t.Errorf("%s: %+v, want database_error", tc[0], te)
+		}
+	}
+}
+
+// A download that fails with nothing cached is update_failed, with today's
+// message, and no store is written (ADR-0002). With a cache, the engine keeps
+// it and says so in the result instead.
+func TestAFailedDownloadIsUpdateFailed(t *testing.T) {
+	e, _ := newServer(t, false)
+	e.Fetcher = failingFetcher{}
+	te := toolErr(t, open(t, e), ToolUpdateDB, "")
+	if te.Code != CodeUpdateFailed || !strings.HasPrefix(te.Message, "update failed: ") || !strings.Contains(te.Message, "MA-L") {
+		t.Errorf("%+v", te)
+	}
+	if _, err := os.Stat(e.Cfg.StorePath); !os.IsNotExist(err) {
+		t.Errorf("a failed update wrote a store (stat: %v)", err)
+	}
+}
+
+// A call refused for its arguments does nothing: update_db with an unknown
+// argument downloads nothing.
+func TestARefusedCallDoesNothing(t *testing.T) {
+	e, _ := newServer(t, true)
+	cf := &countingFetcher{}
+	e.Fetcher = cf
+	if te := toolErr(t, open(t, e), ToolUpdateDB, `{"force":true}`); te.Code != mcptool.CodeInvalidArguments {
+		t.Fatalf("%+v", te)
+	}
+	if cf.n != 0 {
+		t.Errorf("a refused update_db fetched %d times", cf.n)
+	}
+}
+
+// failingFetcher fails every download; countingFetcher counts them.
+type failingFetcher struct{}
+
+func (failingFetcher) Fetch(context.Context, string, ieee.Conditional) (*ieee.Response, error) {
+	return nil, errors.New("registry unreachable")
+}
+
+type countingFetcher struct{ n int }
+
+func (c *countingFetcher) Fetch(context.Context, string, ieee.Conditional) (*ieee.Response, error) {
+	c.n++
+	return nil, errors.New("not fetched in this test")
 }
 
 func TestLookupMACResolvesVendor(t *testing.T) {
 	e, _ := newServer(t, true)
-	text, isErr := callText(t, rpc(t, e, call(ToolLookupMAC, `{"mac":"8c:1f:64:af:a0:01"}`))[0])
+	text, isErr := call(t, open(t, e), ToolLookupMAC, `{"mac":"8c:1f:64:af:a0:01"}`)
 	if isErr {
 		t.Fatalf("isError = true: %s", text)
 	}
@@ -176,7 +195,7 @@ func TestLookupMACResolvesVendor(t *testing.T) {
 
 func TestLookupMACLocallyAdministered(t *testing.T) {
 	e, _ := newServer(t, true)
-	text, _ := callText(t, rpc(t, e, call(ToolLookupMAC, `{"mac":"DA:A1:19:12:34:56"}`))[0])
+	text, _ := call(t, open(t, e), ToolLookupMAC, `{"mac":"DA:A1:19:12:34:56"}`)
 	var entries []lookupEntry
 	if err := json.Unmarshal([]byte(text), &entries); err != nil {
 		t.Fatal(err)
@@ -197,7 +216,7 @@ func TestLookupMACLocallyAdministered(t *testing.T) {
 
 func TestLookupMACCIDMatchIsExplained(t *testing.T) {
 	e, _ := newServer(t, true)
-	text, _ := callText(t, rpc(t, e, call(ToolLookupMAC, `{"mac":"EA:27:01:00:00:01"}`))[0])
+	text, _ := call(t, open(t, e), ToolLookupMAC, `{"mac":"EA:27:01:00:00:01"}`)
 	var entries []lookupEntry
 	if err := json.Unmarshal([]byte(text), &entries); err != nil {
 		t.Fatal(err)
@@ -218,7 +237,7 @@ func TestLookupMACCIDMatchIsExplained(t *testing.T) {
 
 func TestLookupMACSubdividedNeverNamesIEEE(t *testing.T) {
 	e, _ := newServer(t, true)
-	text, _ := callText(t, rpc(t, e, call(ToolLookupMAC, `{"mac":"8C:1F:64:00:00:01"}`))[0])
+	text, _ := call(t, open(t, e), ToolLookupMAC, `{"mac":"8C:1F:64:00:00:01"}`)
 	var entries []lookupEntry
 	if err := json.Unmarshal([]byte(text), &entries); err != nil {
 		t.Fatal(err)
@@ -233,7 +252,7 @@ func TestLookupMACSubdividedNeverNamesIEEE(t *testing.T) {
 
 func TestLookupMACBatchAndBadInput(t *testing.T) {
 	e, _ := newServer(t, true)
-	text, _ := callText(t, rpc(t, e, call(ToolLookupMAC, `{"macs":["28:6F:B9:12:34:56","not-a-mac"]}`))[0])
+	text, _ := call(t, open(t, e), ToolLookupMAC, `{"macs":["28:6F:B9:12:34:56","not-a-mac"]}`)
 	var entries []lookupEntry
 	if err := json.Unmarshal([]byte(text), &entries); err != nil {
 		t.Fatal(err)
@@ -250,17 +269,23 @@ func TestLookupMACBatchAndBadInput(t *testing.T) {
 	}
 }
 
+// Neither mac nor macs is a missing one-of argument (ADR-0002; mcptool's
+// migration policy §2.2).
 func TestLookupMACRequiresAnArgument(t *testing.T) {
 	e, _ := newServer(t, true)
-	text, isErr := callText(t, rpc(t, e, call(ToolLookupMAC, `{}`))[0])
-	if !isErr || !strings.Contains(text, "mac") {
-		t.Errorf("missing-argument error = %q (isError=%v)", text, isErr)
+	cl := open(t, e)
+	for _, args := range []string{`{}`, `{"mac":""}`, `{"macs":[]}`} {
+		te := toolErr(t, cl, ToolLookupMAC, args)
+		got, _ := te.Details["one_of"].([]any)
+		if te.Code != mcptool.CodeMissingArgument || len(got) != 2 || got[0] != "mac" || got[1] != "macs" || te.Details["argument"] != nil {
+			t.Errorf("%s: %+v", args, te)
+		}
 	}
 }
 
 func TestSearchVendorReturnsMatchesInline(t *testing.T) {
 	e, _ := newServer(t, true)
-	text, isErr := callText(t, rpc(t, e, call(ToolSearchVendor, `{"query":"nokia"}`))[0])
+	text, isErr := call(t, open(t, e), ToolSearchVendor, `{"query":"nokia"}`)
 	if isErr {
 		t.Fatalf("isError = true: %s", text)
 	}
@@ -290,7 +315,7 @@ func TestSearchVendorReturnsMatchesInline(t *testing.T) {
 // must never read as the complete answer.
 func TestSearchVendorPagingReachesEveryMatch(t *testing.T) {
 	e, _ := newServer(t, true)
-	first, _ := callText(t, rpc(t, e, call(ToolSearchVendor, `{"query":"e","limit":1}`))[0])
+	first, _ := call(t, open(t, e), ToolSearchVendor, `{"query":"e","limit":1}`)
 	var page struct {
 		Total   int              `json:"total"`
 		HasMore bool             `json:"has_more"`
@@ -307,7 +332,7 @@ func TestSearchVendorPagingReachesEveryMatch(t *testing.T) {
 	seen := map[string]bool{}
 	for offset := 0; offset <= total; offset++ {
 		req := fmt.Sprintf(`{"query":"e","limit":1,"offset":%d}`, offset)
-		text, _ := callText(t, rpc(t, e, call(ToolSearchVendor, req))[0])
+		text, _ := call(t, open(t, e), ToolSearchVendor, req)
 		var p struct {
 			HasMore bool             `json:"has_more"`
 			Matches []map[string]any `json:"matches"`
@@ -327,17 +352,26 @@ func TestSearchVendorPagingReachesEveryMatch(t *testing.T) {
 	}
 }
 
+// query is required: left out or null it is missing_argument (mcptool), and
+// empty or blank it is invalid_arguments, both naming it (ADR-0002).
 func TestSearchVendorRequiresAQuery(t *testing.T) {
 	e, _ := newServer(t, true)
-	text, isErr := callText(t, rpc(t, e, call(ToolSearchVendor, `{"query":"  "}`))[0])
-	if !isErr || !strings.Contains(text, "query") {
-		t.Errorf("empty-query error = %q (isError=%v)", text, isErr)
+	cl := open(t, e)
+	for _, args := range []string{`{}`, `{"query":null}`, `{"limit":5}`} {
+		if te := toolErr(t, cl, ToolSearchVendor, args); te.Code != mcptool.CodeMissingArgument || te.Details["argument"] != "query" {
+			t.Errorf("%s: %+v, want missing_argument naming query", args, te)
+		}
+	}
+	for _, args := range []string{`{"query":""}`, `{"query":"  "}`} {
+		if te := toolErr(t, cl, ToolSearchVendor, args); te.Code != mcptool.CodeInvalidArguments || te.Details["argument"] != "query" {
+			t.Errorf("%s: %+v, want invalid_arguments naming query", args, te)
+		}
 	}
 }
 
 func TestDBStatus(t *testing.T) {
 	e, _ := newServer(t, true)
-	text, isErr := callText(t, rpc(t, e, call(ToolDBStatus, ""))[0])
+	text, isErr := call(t, open(t, e), ToolDBStatus, "")
 	if isErr {
 		t.Fatalf("isError = true: %s", text)
 	}
@@ -354,26 +388,5 @@ func TestDBStatus(t *testing.T) {
 	}
 	if out.Registries["MA-S"] != 1 {
 		t.Errorf("registries = %v", out.Registries)
-	}
-}
-
-// ADR-030 §7: the server against the three probe clients (legacy only,
-// dual-era, modern only).
-func TestAgainstTheProbeClients(t *testing.T) {
-	e, _ := newServer(t, true)
-	probeMatrix(t, func(ctx context.Context, in io.Reader, w io.Writer) error {
-		return Serve(ctx, e, "test", in, w)
-	})
-}
-
-// The client that opens the server receives the instructions — the hint that
-// points it at get_usage — whichever era it opens in.
-func TestOpeningCarriesTheInstructions(t *testing.T) {
-	e, _ := newServer(t, true)
-	cl := openWith(t, func(ctx context.Context, in io.Reader, w io.Writer) error {
-		return Serve(ctx, e, "test", in, w)
-	}, client.Options{})
-	if got := cl.Instructions(); got != Instructions {
-		t.Errorf("instructions = %q, want the package's Instructions", got)
 	}
 }
