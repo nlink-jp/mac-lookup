@@ -39,7 +39,7 @@ Follow mcptool's migration policy (`docs/en/migration.md`, up to v0.1.5), as asn
    - An unknown name or a wrong type is `invalid_arguments`, a required argument left out `missing_argument` (mcptool).
    - The messages are today's, word for word (including `no_database`'s sentence pointing at `update_db`).
    - `search_vendor`'s `query` is required by its schema. Today a call without it and a call with it empty got the same plain text (`provide 'query' …`). From now on, left out or `null` it is mcptool's `missing_argument` (`details.argument` `query`), and empty it is the handler's `invalid_arguments` (policy §2.2).
-3. **Serving (policy §2.3)**: `cmdMCP` builds the server with `mcp.New(e, version)` and runs it with `serve.Run`. `notifyContext`, `mcpStdin` and `mcpStdout` go; the signal test uses the `serve.NotifyContext` hook, and the streams go in through `serve.Options`.
+3. **Serving (policy §2.3)**: `cmdMCP` builds the server with `mcp.New(e, version)` and runs it with `serve.Run`. `notifyContext`, `mcpStdin` and `mcpStdout` go; the signal test uses the `serve.NotifyContext` hook, and the streams go in through `serve.Options`. mcptool's default options (`Workers` 1, `QueueDepth` 256, a logger of Warn and above to stderr) are today's values (ADR-0001's decision 2).
 4. **Tests (policy §5)**:
    - The tool tests are rewritten on `tooltest`.
    - One `tooltest.ProbeMatrix` and one `tooltest.SchemaContract` (no tool returns a path).
@@ -54,6 +54,7 @@ Follow mcptool's migration policy (`docs/en/migration.md`, up to v0.1.5), as asn
 - `<`, `>` and `&` arrive unescaped: a registrant name's `&` (`AT&T`, say) arrives as `&`, not `\u0026`. The values are the same.
 - An argument error is `{code, message, details}` JSON instead of plain text (`arguments: json: unknown field "…"`): the code is `invalid_arguments`, with the name in `details.argument`, worded `unknown argument "…"` / `argument "…" must be …`.
 - With several problems in one call, the first one reported may change (unknown → missing → type).
+- A result that cannot be encoded (none of today's results can fail to) is mcptool's `internal_error`, not the plain-text `encode result: …`; the manual's recovery table gains its row.
 - The failures answered in plain text become the coded JSON of the table above.
 - The manual's (`usage.md`) recovery table is rewritten to be read by code, not by wording.
 

@@ -31,7 +31,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に、a
 | 失敗 | コード | details |
 |---|---|---|
 | `lookup_mac` に `mac` も `macs` も無い | `missing_argument` | `one_of: ["mac","macs"]` |
-| `search_vendor` の `query` が空（空白だけを含む） | `invalid_arguments` | `argument: "query"` |
+| `search_vendor` の `query` が空、または空白だけ | `invalid_arguments` | `argument: "query"` |
 | 登録簿が無い | `no_database` | — |
 | 登録簿が読めない | `database_error` | — |
 | `update_db` の取得・作り直しの失敗 | `update_failed` | — |
@@ -39,7 +39,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に、a
    - 未知の名前・型の誤りは `invalid_arguments`、必須の欠けは `missing_argument` になる（mcptool）。
    - 文言は、いまの文をそのまま使う（`no_database` の、`update_db` を呼ぶよう促す一文も含む）。
    - `search_vendor` の `query` はスキーマで必須である。いまは、無い呼び出しも空の呼び出しも同じ平文（`provide 'query' …`）で断っていた。これからは、無い・`null` は mcptool が `missing_argument`（`details.argument` は `query`）で断り、空はハンドラが `invalid_arguments` で断る（方針 §2.2）。
-3. **起動（方針 §2.3）**: `cmdMCP` は `mcp.New(e, version)` でサーバを作り、`serve.Run` で動かす。`notifyContext`・`mcpStdin`・`mcpStdout` は消す。信号の試験は `serve.NotifyContext` の差し替え口で行い、入出力は `serve.Options` で渡す。
+3. **起動（方針 §2.3）**: `cmdMCP` は `mcp.New(e, version)` でサーバを作り、`serve.Run` で動かす。`notifyContext`・`mcpStdin`・`mcpStdout` は消す。信号の試験は `serve.NotifyContext` の差し替え口で行い、入出力は `serve.Options` で渡す。 mcptool の既定の選択肢（`Workers` 1、`QueueDepth` 256、Warn 以上を stderr に出すログ）は、いままでの値と同じである（ADR-0001 の決定 2）。
 4. **試験（方針 §5）**:
    - ツールの試験は `tooltest` の上に書き直す。
    - `tooltest.ProbeMatrix` を 1 本と `tooltest.SchemaContract` を 1 本置く（パスを返すツールは無い）。
@@ -54,6 +54,7 @@ mcptool の移行の方針（`docs/ja/migration.ja.md`、v0.1.5 まで）に、a
 - `<`・`>`・`&` が逃がされずに届く。登録者の名前（`AT&T` など）の `&` が、`\u0026` ではなく `&` で届く。値は同じ。
 - 引数の誤りは、平文（`arguments: json: unknown field "…"`）ではなく、`{code, message, details}` の JSON になる。コードは `invalid_arguments`、`details.argument` に名前を入れる。文言は `unknown argument "…"`・`argument "…" must be …` になる。
 - 誤りが重なった呼び出しで、最初に返す誤りが変わりうる（未知 → 必須 → 型の順）。
+- 結果を書き出せないとき（いまの結果では起きない）は、平文の `encode result: …` ではなく、mcptool の `internal_error` になる。説明書の回復の表に行を足す。
 - 平文で返していた失敗は、上の表のコードの JSON になる。
 - 説明書（`usage.md`）の回復の表は、文言ではなくコードで引くように書き直す。
 

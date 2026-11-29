@@ -18,7 +18,7 @@ dual-era).
 
 ## Decision
 
-> Decisions 1 (`mcp.Serve` keeps its shape), 2 (`Workers`, `QueueDepth`, the logger) and 3 (`decodeArgs`, the plain-text isError) are superseded by ADR-0002: the server runs through `mcp.New` and mcptool's `serve.Run`, mcptool decodes the arguments, and failures are JSON with codes.
+> Decisions 1 (`mcp.Serve` keeps its shape), 2 (`Workers`, `QueueDepth`, the logger), 3 (`decodeArgs`, the plain-text isError) and 6 (a ctx cancelled by the signals passed to `Serve`) are superseded by ADR-0002: the server runs through `mcp.New` and mcptool's `serve.Run` (which takes the signals too), mcptool decodes the arguments, and failures are JSON with codes. The options are mcptool's defaults, with the same values.
 
 Follow the common policy (nlink-jp/mcp's `docs/en/server-migration.md`, v0.3.0) as asn-lookup does:
 
