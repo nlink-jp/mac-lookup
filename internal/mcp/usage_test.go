@@ -68,7 +68,7 @@ func TestUsageDocumentsTheTeapot(t *testing.T) {
 // here: mcptool refuses to register an open one.
 func TestUsageDocumentsEveryCode(t *testing.T) {
 	for _, code := range []string{
-		"invalid_arguments", "missing_argument",
+		"invalid_arguments", "missing_argument", "internal_error",
 		CodeNoDatabase, CodeDatabaseError, CodeUpdateFailed,
 	} {
 		if !strings.Contains(usageMarkdown, "| `"+code) {

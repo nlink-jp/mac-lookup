@@ -30,8 +30,8 @@ correlate across networks. The `note` says so on every such result.
 
 ## Lifecycle
 
-1. Call `db_status`. If it errors with "no local IEEE registry cache", call
-   `update_db` once (about 5.6 MB, no credentials).
+1. Call `db_status`. If it errors with code `no_database`, call `update_db`
+   once (about 5.6 MB, no credentials).
 2. Call `lookup_mac` freely — it is a local, in-memory match.
 3. `update_db` again only when `db_status` reports `stale: true`. IEEE
    regenerates the files roughly daily, and refreshes are conditional, so an
@@ -135,6 +135,7 @@ first one.
 | Error `code` (or message) | Cause | Do this |
 |---|---|---|
 | `invalid_arguments` | An argument this tool does not declare (usually a typo), one of the wrong JSON type (`mac`/`query` are strings, `macs` an array, `limit`/`offset` integers), or an empty `search_vendor` `query`; `details.argument` names it | Fix that argument and call again |
+| `internal_error` | A failure of the server's own (a result that could not be encoded), not caused by the arguments | Report it; calling again will not help |
 | `missing_argument`, `details.one_of` | Neither `mac` nor `macs` was given | Pass `mac` or `macs` |
 | `missing_argument`, `details.argument` | `search_vendor` without `query` | Pass a registrant substring |
 | `no_database` | Nothing downloaded yet | Call `update_db` once |

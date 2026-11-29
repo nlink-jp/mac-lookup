@@ -105,7 +105,7 @@ func TestLookupMACWithoutCacheHints(t *testing.T) {
 	cl := open(t, e)
 	for _, tc := range [][2]string{{ToolLookupMAC, `{"mac":"28:6F:B9:12:34:56"}`}, {ToolSearchVendor, `{"query":"nokia"}`}, {ToolDBStatus, ``}} {
 		te := toolErr(t, cl, tc[0], tc[1])
-		if te.Code != CodeNoDatabase || !strings.Contains(te.Message, "Call the update_db tool") {
+		if te.Code != CodeNoDatabase || !strings.HasSuffix(te.Message, "\nCall the update_db tool to download the IEEE registries.") {
 			t.Errorf("%s: %+v, want no_database pointing at %s", tc[0], te, ToolUpdateDB)
 		}
 	}
@@ -277,7 +277,8 @@ func TestLookupMACRequiresAnArgument(t *testing.T) {
 	for _, args := range []string{`{}`, `{"mac":""}`, `{"macs":[]}`} {
 		te := toolErr(t, cl, ToolLookupMAC, args)
 		got, _ := te.Details["one_of"].([]any)
-		if te.Code != mcptool.CodeMissingArgument || len(got) != 2 || got[0] != "mac" || got[1] != "macs" || te.Details["argument"] != nil {
+		if te.Code != mcptool.CodeMissingArgument || len(got) != 2 || got[0] != "mac" || got[1] != "macs" || te.Details["argument"] != nil ||
+			te.Message != "provide 'mac' (string) or 'macs' (array of strings)" {
 			t.Errorf("%s: %+v", args, te)
 		}
 	}
@@ -363,7 +364,8 @@ func TestSearchVendorRequiresAQuery(t *testing.T) {
 		}
 	}
 	for _, args := range []string{`{"query":""}`, `{"query":"  "}`} {
-		if te := toolErr(t, cl, ToolSearchVendor, args); te.Code != mcptool.CodeInvalidArguments || te.Details["argument"] != "query" {
+		if te := toolErr(t, cl, ToolSearchVendor, args); te.Code != mcptool.CodeInvalidArguments || te.Details["argument"] != "query" ||
+			te.Message != "provide 'query' (a substring of the registrant name)" {
 			t.Errorf("%s: %+v, want invalid_arguments naming query", args, te)
 		}
 	}
