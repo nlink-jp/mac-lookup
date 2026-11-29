@@ -71,7 +71,7 @@ func TestUsageDocumentsEveryCode(t *testing.T) {
 		"invalid_arguments", "missing_argument", "internal_error",
 		CodeNoDatabase, CodeDatabaseError, CodeUpdateFailed,
 	} {
-		if !strings.Contains(usageMarkdown, "| `"+code) {
+		if !strings.Contains(usageMarkdown, "| `"+code+"`") {
 			t.Errorf("usage.md's recovery table has no row for %q", code)
 		}
 	}

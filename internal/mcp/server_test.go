@@ -102,10 +102,11 @@ func TestToolsListCoversEveryTool(t *testing.T) {
 // named (ADR-0002).
 func TestLookupMACWithoutCacheHints(t *testing.T) {
 	e, _ := newServer(t, false)
+	_, loadErr := e.LoadDB()
 	cl := open(t, e)
 	for _, tc := range [][2]string{{ToolLookupMAC, `{"mac":"28:6F:B9:12:34:56"}`}, {ToolSearchVendor, `{"query":"nokia"}`}, {ToolDBStatus, ``}} {
 		te := toolErr(t, cl, tc[0], tc[1])
-		if te.Code != CodeNoDatabase || !strings.HasSuffix(te.Message, "\nCall the update_db tool to download the IEEE registries.") {
+		if te.Code != CodeNoDatabase || te.Message != loadErr.Error()+"\nCall the update_db tool to download the IEEE registries." {
 			t.Errorf("%s: %+v, want no_database pointing at %s", tc[0], te, ToolUpdateDB)
 		}
 	}
@@ -117,9 +118,10 @@ func TestAnUnreadableStoreIsDatabaseError(t *testing.T) {
 	if err := os.WriteFile(e.Cfg.StorePath, []byte("not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	_, loadErr := e.LoadDB()
 	cl := open(t, e)
 	for _, tc := range [][2]string{{ToolLookupMAC, `{"mac":"28:6F:B9:12:34:56"}`}, {ToolDBStatus, ``}} {
-		if te := toolErr(t, cl, tc[0], tc[1]); te.Code != CodeDatabaseError {
+		if te := toolErr(t, cl, tc[0], tc[1]); te.Code != CodeDatabaseError || te.Message != loadErr.Error() {
 			t.Errorf("%s: %+v, want database_error", tc[0], te)
 		}
 	}
