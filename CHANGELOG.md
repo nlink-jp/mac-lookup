@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-29
+
 ### Changed
 
 - **The MCP tools run on the organization's tool-conventions module,
