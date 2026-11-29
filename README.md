@@ -126,7 +126,7 @@ entirely still means "none".
 **Errors are structured.** A tool failure is JSON —
 `{"code": …, "message": …, "details": …}` — with a code to branch on
 (`invalid_arguments`, `missing_argument`, `no_database`, `database_error`,
-`update_failed`); the `get_usage` manual lists them. The MCP layer is the
+`update_failed`, `internal_error`); the `get_usage` manual lists them. The MCP layer is the
 organization's modules [nlink-jp/mcp](https://github.com/nlink-jp/mcp) (the
 protocol) and [nlink-jp/mcptool](https://github.com/nlink-jp/mcptool)
 (argument decoding, structured errors, serving), written on the same rule.

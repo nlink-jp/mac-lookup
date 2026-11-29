@@ -121,7 +121,7 @@ IEEE 側の再生成が 1 日 1 回程度のため、それ以上の頻度で叩
 
 **エラーは構造化されている.** ツールの失敗は `{"code": …, "message": …, "details": …}`
 の JSON で、分岐に使えるコード（`invalid_arguments`・`missing_argument`・`no_database`・
-`database_error`・`update_failed`）を持つ。一覧は `get_usage` の説明書にある。MCP の層は、
+`database_error`・`update_failed`・`internal_error`）を持つ。一覧は `get_usage` の説明書にある。MCP の層は、
 同じ規則で書かれた組織の共通モジュール [nlink-jp/mcp](https://github.com/nlink-jp/mcp)（プロトコル）と
 [nlink-jp/mcptool](https://github.com/nlink-jp/mcptool)（引数の読み取り・構造化されたエラー・起動）である。
 
