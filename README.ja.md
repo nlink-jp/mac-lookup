@@ -34,7 +34,7 @@ membership 判定）に対する L2 側の姉妹品。
 brew install nlink-jp/tap/mac-lookup
 ```
 
-ソースからビルドする場合（Go 1.27.4+、サードパーティ製の依存なし）:
+ソースからビルドする場合（Go 1.27.5+、サードパーティ製の依存なし）:
 
 ```bash
 make build

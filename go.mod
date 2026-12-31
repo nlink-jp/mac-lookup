@@ -1,6 +1,6 @@
 module github.com/nlink-jp/mac-lookup
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/nlink-jp/mcp v0.4.0

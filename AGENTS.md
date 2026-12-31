@@ -25,7 +25,7 @@ make verify-release  # gate: notarized, fresh, runs at this version, clean linux
 make brew       # generate the tap formula from the packaged zip
 ```
 
-Go 1.27.4+. **No third-party dependencies** — the standard library, plus nlink-jp
+Go 1.27.5+. **No third-party dependencies** — the standard library, plus nlink-jp
 modules written on the same rule (`github.com/nlink-jp/mcp` for the MCP
 protocol, organization ADR-030, ADR-0001; `github.com/nlink-jp/mcptool` for the
 tool conventions, organization ADR-031, ADR-0002).
