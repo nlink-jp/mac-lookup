@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """verify-build-paths.py DIST_DIR VERSION — refuse release archives that name
-the machine that built them.
+the machine or the account that built them.
 
 Vendored verbatim into a repository's scripts/ and called from its
 `verify-release` recipe (check-org checks 10 and 22). A compiler writes the
@@ -15,6 +15,9 @@ byte by byte: what is judged is what users download. Refused is a path under
 - this account's home directory ($HOME, as written and with links resolved),
 - /Users/<account> or /home/<account>, for the account running this,
 - the directory it runs in, for a checkout that lives outside the home.
+
+A tar.gz also records an owner for each member, and tar fills in whoever runs
+it; one that is not root:root (0:0) is refused.
 
 Paths of other machines are not this check's business: a prebuilt library names
 its own builder (/Users/runner/...), and nothing here can change that.
@@ -35,6 +38,7 @@ FIX = """\
   Go:     go build -trimpath
   Swift:  strip -S on the executable, before it is signed
   C/C++:  -ffile-prefix-map=$(HOME)=~ in the C and C++ flags, then a clean build
+  tar.gz: tar --uid 0 --gid 0 --uname root --gname root
   See CONVENTIONS.md, "Build paths in release archives"."""
 
 
@@ -67,6 +71,15 @@ def members(path):
                     yield info.name, t.extractfile(info).read()
 
 
+def owners(path):
+    """The owners a tar.gz records other than root:root, one string each."""
+    if path.name.endswith(".zip"):
+        return []
+    with tarfile.open(path, "r:gz") as t:
+        found = {(m.uid, m.gid, m.uname, m.gname) for m in t}
+    return [f"{u}:{g} ({un}:{gn})" for u, g, un, gn in sorted(found - {(0, 0, "root", "root")})]
+
+
 def main(argv):
     if len(argv) != 3 or not argv[2]:
         fail("usage: verify-build-paths.py DIST_DIR VERSION")
@@ -95,6 +108,11 @@ def main(argv):
                           f"that built it ({len(found)} paths):", file=sys.stderr)
                     for p in found[:3]:
                         print(f"    {os.fsdecode(p)[:160]}", file=sys.stderr)
+            who = owners(archive)
+            if who:
+                bad = True
+                print(f"verify-release: FAIL — {archive} records the builder as owner "
+                      f"({', '.join(who[:3])})", file=sys.stderr)
         except Exception as e:  # any unreadable archive is a refusal
             fail(f"cannot read {archive}: {e}")
         if count == 0:
@@ -102,7 +120,7 @@ def main(argv):
     if bad:
         print(FIX, file=sys.stderr)
         sys.exit(1)
-    print(f"verify-build-paths: OK ({len(archives)} archive(s) name no path of this machine)")
+    print(f"verify-build-paths: OK ({len(archives)} archive(s) name neither this machine's paths nor its account)")
 
 
 if __name__ == "__main__":
